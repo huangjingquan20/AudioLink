@@ -24,6 +24,14 @@ class MainActivity : Activity() {
     private val blue get() = Color.parseColor(if (dark) "#92C7FF" else "#145DB3")
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     private lateinit var update: Runnable
+    private var autoConnectPending = false
+    private val connectAfterDraw = Runnable {
+        if (autoConnectPending && !isFinishing && !isDestroyed && !Player.running &&
+            prefs.contains("pair") && prefs.getBoolean("auto", true)) {
+            command(Player.START)
+        }
+        autoConnectPending = false
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -63,7 +71,7 @@ class MainActivity : Activity() {
             }
             body.addView(this, -1, -2)
         }
-        val state = label("", 19, panel).apply { setTextColor(blue) }
+        val state = label(Player.message, 19, panel).apply { setTextColor(blue) }
         val stats = label("", 15, panel)
         val volume = label("", 15, panel)
         val seek = SeekBar(this).apply {
@@ -126,16 +134,15 @@ class MainActivity : Activity() {
                 toggle.text = if (Player.running) "断开" else "连接"
                 pause.isEnabled = Player.running
                 pause.text = if (Player.muted) "恢复" else "暂停"
-                net.text = networkInfo()
+                net.text = try { networkInfo() } catch (_: SecurityException) { "无法读取网络状态" }
                 key.text = if (Player.fingerprint.isEmpty()) "设备配对" else "手机指纹    ${Player.fingerprint}"
                 pairing.visibility = if (paired) View.GONE else View.VISIBLE
                 forget.isEnabled = paired || Player.fingerprint.isNotEmpty()
                 main.postDelayed(this, 750)
             }
         }
-        if (savedInstanceState == null && !Player.running && prefs.contains("pair") && prefs.getBoolean("auto", true)) {
-            command(Player.START)
-        }
+        autoConnectPending = savedInstanceState == null && !Player.running &&
+            prefs.contains("pair") && prefs.getBoolean("auto", true)
     }
 
     private fun pair(text: String) {
@@ -147,7 +154,16 @@ class MainActivity : Activity() {
     }
 
     private fun command(action: String, pair: String? = null) {
-        startForegroundService(Intent(this, Player::class.java).setAction(action).putExtra("pair", pair))
+        autoConnectPending = false
+        try {
+            startForegroundService(Intent(this, Player::class.java).setAction(action).putExtra("pair", pair))
+        } catch (_: IllegalStateException) {
+            Player.message = "系统限制后台启动，请返回应用点击连接"
+            return
+        } catch (_: SecurityException) {
+            Player.message = "无法启动播放服务，请检查系统权限"
+            return
+        }
         if (action == Player.START && Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
@@ -175,6 +191,25 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         IntentIntegrator.parseActivityResult(requestCode, resultCode, data)?.contents?.let(::pair)
     }
-    override fun onResume() { super.onResume(); main.post(update) }
-    override fun onPause() { main.removeCallbacks(update); super.onPause() }
+    // Keep Keystore and native WebRTC initialization out of the first frame.
+    private val firstFrame = object : ViewTreeObserver.OnPreDrawListener {
+        override fun onPreDraw(): Boolean {
+            window.decorView.viewTreeObserver.removeOnPreDrawListener(this)
+            main.post(connectAfterDraw)
+            return true
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        update.run()
+        if (autoConnectPending) window.decorView.viewTreeObserver.addOnPreDrawListener(firstFrame)
+    }
+
+    override fun onPause() {
+        window.decorView.viewTreeObserver.removeOnPreDrawListener(firstFrame)
+        main.removeCallbacks(connectAfterDraw)
+        main.removeCallbacks(update)
+        super.onPause()
+    }
 }

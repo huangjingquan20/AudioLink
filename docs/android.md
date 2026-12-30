@@ -1,5 +1,7 @@
 # Android 接收端
 
+v0.1.1 使用与 v0.1.0 相同的测试签名，已安装旧版测试包时可以直接覆盖安装。单元测试包含 Robolectric 界面测试，首次执行需要从 Maven Central 下载 Android 15 测试依赖。测试依赖不会打包进 APK。
+
 支持 Android 8.0 及以上。通用 APK 含 arm64-v8a、armeabi-v7a、x86 和 x86_64 原生库。使用 Kotlin 和 Android 原生视图，媒体路径由 WebRTC JavaAudioDeviceModule 和 AudioTrack 提供。无麦克风权限，无广告或统计 SDK。
 
 ## 安装与首次连接

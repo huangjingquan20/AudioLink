@@ -1,5 +1,9 @@
 # 开发进度
 
+## v0.1.1
+
+Windows 修复首次打开和托盘恢复时页面不可见的问题。Android 改为首次绘制后再自动连接，补充原生界面渲染测试。尚待真机验证。沿用原有服务端及协议。
+
 ## v0.1.0
 
 Windows 采集和编码位于 windows/audio，设备身份、WSS、Pion 和联合测试位于 windows/link。桌面状态与托盘逻辑在 windows 主包。Android 代码在 android/app/src/main/java/io/audiolink，分为界面、媒体服务、连接、身份、STUN 及 WebRTC。server 为独立的 Go 模块，部署脚本在 deploy。重新构建请在仓库根目录运行 README 的三个脚本。
