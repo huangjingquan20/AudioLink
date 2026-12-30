@@ -156,7 +156,11 @@ class Player : Service() {
                         .setEnableInternalTracer(false).createInitializationOptions())
                     adm = JavaAudioDeviceModule.builder(this).setAudioAttributes(attrs)
                         .setUseStereoOutput(true).setEnableVolumeLogger(false).createAudioDeviceModule()
-                    factory = PeerConnectionFactory.builder().setAudioDeviceModule(adm).createPeerConnectionFactory()
+                    // ConnectivityManager can omit the tethering interface. Let native ICE
+                    // enumerate local interfaces, including the phone hotspot.
+                    val options = PeerConnectionFactory.Options().apply { disableNetworkMonitor = true }
+                    factory = PeerConnectionFactory.builder().setOptions(options)
+                        .setAudioDeviceModule(adm).createPeerConnectionFactory()
                 }
                 link?.stop()
                 link = Link(factory!!, identity, pair, this)

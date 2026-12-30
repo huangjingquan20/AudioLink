@@ -7,7 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"net"
+
 	"strings"
 	"sync/atomic"
 	"time"
@@ -20,13 +20,13 @@ import (
 )
 
 var badPath = errors.New("ICE 路径不符合已确认的手机 IPv4 / UDP，已停止")
+var iceFailed = errors.New("P2P 连接中断")
 var timeout = errors.New("UDP 打洞超时，请检查 STUN、直连规则和两端 NAT")
 
-func peer(cfg Config, ip string) (*webrtc.PeerConnection, *webrtc.TrackLocalStaticRTP, *webrtc.RTPSender, error) {
+func peer(cfg Config, routes *paths) (*webrtc.PeerConnection, *webrtc.TrackLocalStaticRTP, *webrtc.RTPSender, error) {
 	setting := webrtc.SettingEngine{}
 	setting.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
-	remote := net.ParseIP(ip)
-	setting.SetRemoteIPFilter(func(addr net.IP) bool { return addr.Equal(remote) })
+	setting.SetRemoteIPFilter(routes.accept)
 	engine := &webrtc.MediaEngine{}
 	fec := 0
 	if cfg.FEC {
@@ -58,7 +58,8 @@ func peer(cfg Config, ip string) (*webrtc.PeerConnection, *webrtc.TrackLocalStat
 	return pc, track, tr.Sender(), nil
 }
 func connect(ctx context.Context, w *websocket.Conn, cfg Config, st *Status, id identity, priv *ecdsa.PrivateKey, pub *ecdsa.PublicKey, nonce string, replies <-chan response) error {
-	pc, track, sender, err := peer(cfg, id.IP)
+	routes := &paths{public: id.IP}
+	pc, track, sender, err := peer(cfg, routes)
 	if err != nil {
 		return err
 	}
@@ -107,10 +108,18 @@ func connect(ctx context.Context, w *websocket.Conn, cfg Config, st *Status, id 
 	if err = checkAnswer(answer.SDP, cfg.Bitrate); err != nil {
 		return err
 	}
+	shared := routes.configure(pc.LocalDescription().SDP, answer.SDP, wifiGateways())
 	if pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer.SDP}) != nil {
 		return errors.New("SDP 协商失败")
 	}
-	return pump(ctx, w, cfg, st, id.IP, pc, sender, track)
+	err = pump(ctx, w, cfg, st, routes, pc, sender, track)
+	if shared && (err == timeout || err == iceFailed) && st.Since.IsZero() {
+		if routes.hotspot.Load() == nil {
+			return errors.New("两端公网 IP 相同，未发现手机热点地址。请更新两端或切换独立网络")
+		}
+		return errors.New("热点直连失败，请检查热点隔离或切换独立网络")
+	}
+	return err
 }
 
 func checkAnswer(s string, bitrate int) error {
@@ -144,7 +153,7 @@ func checkAnswer(s string, bitrate int) error {
 func allowed(p *webrtc.ICECandidatePair, ip string) bool {
 	return p != nil && p.Remote != nil && p.Local != nil && p.Remote.Address == ip && p.Remote.Protocol == webrtc.ICEProtocolUDP && p.Local.Typ != webrtc.ICECandidateTypeRelay && p.Remote.Typ != webrtc.ICECandidateTypeRelay
 }
-func pump(parent context.Context, w *websocket.Conn, cfg Config, st *Status, ip string, pc *webrtc.PeerConnection, sender *webrtc.RTPSender, track *webrtc.TrackLocalStaticRTP) error {
+func pump(parent context.Context, w *websocket.Conn, cfg Config, st *Status, routes *paths, pc *webrtc.PeerConnection, sender *webrtc.RTPSender, track *webrtc.TrackLocalStaticRTP) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	closed := w.CloseRead(ctx)
@@ -195,7 +204,7 @@ func pump(parent context.Context, w *websocket.Conn, cfg Config, st *Status, ip 
 			st.ICE = pc.ICEConnectionState().String()
 			if pc.ConnectionState() != webrtc.PeerConnectionStateConnected {
 				if done != nil || pc.ConnectionState() == webrtc.PeerConnectionStateFailed {
-					return errors.New("P2P 连接中断")
+					return iceFailed
 				}
 				if now.Sub(start) > 25*time.Second {
 					return timeout
@@ -205,12 +214,15 @@ func pump(parent context.Context, w *websocket.Conn, cfg Config, st *Status, ip 
 				continue
 			}
 			pair, err := transport.GetSelectedCandidatePair()
-			if err != nil || !allowed(pair, ip) {
+			if err != nil || !routes.allows(pair) {
 				return badPath
 			}
-			st.Pair = fmt.Sprintf("%s → %s %s:%d UDP", pair.Local.Typ, pair.Remote.Typ, ip, pair.Remote.Port)
+			st.Pair = fmt.Sprintf("%s → %s %s:%d UDP", pair.Local.Typ, pair.Remote.Typ, pair.Remote.Address, pair.Remote.Port)
 			if done == nil {
 				st.State = "发送中 · 底层路径未经验证"
+				if pair.Remote.Address != routes.public {
+					st.State = "发送中 · Wi-Fi 热点候选"
+				}
 				st.Since = now
 				cfg.Status(*st)
 				last = now
@@ -231,7 +243,7 @@ func pump(parent context.Context, w *websocket.Conn, cfg Config, st *Status, ip 
 							return nil
 						}
 						path, e := transport.GetSelectedCandidatePair()
-						if e != nil || !allowed(path, ip) {
+						if e != nil || !routes.allows(path) {
 							return badPath
 						}
 						err := track.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, Marker: marker, SequenceNumber: seq, Timestamp: stamp}, Payload: frame})

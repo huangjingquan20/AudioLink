@@ -2,11 +2,13 @@
 
 将 Windows 的系统声音实时发送到自己的 Android 手机，在手机上用蓝牙耳机收听。电脑和手机可以位于不同网络。需要一台有公网 IPv4 和可信 TLS 证书的 VPS 帮助配对和打洞。
 
-**v0.1.1 是测试版。** 本地双端 WebRTC、信令、Windows 采集及三端构建已验证。实际移动网络、TUN 路径、蓝牙与锁屏效果仍需真机验收。详见[测试报告](docs/testing.md)。
+**v0.1.2 是测试版。** 本地双端 WebRTC、信令、Windows 采集及三端构建已验证。实际移动网络、TUN 路径、蓝牙与锁屏效果仍需真机验收。详见[测试报告](docs/testing.md)。
+
+**手机热点测试**　电脑连接接收手机的 Wi-Fi 热点时，请将两端都更新至 v0.1.2。保留原配对，在手机点击「连接」，电脑点击「开始发送」。若两端公网 IP 相同，客户端会尝试使用手机签名应答中与电脑 Wi-Fi 网关匹配的地址。部分系统可能不公开热点接口或限制本地通信，此时可让电脑接入独立宽带后重试。
 
 ## 下载
 
-从 [GitHub 预发布页](https://github.com/huangjingquan20/AudioLink/releases/tag/v0.1.1) 下载并核对 SHA256SUMS。
+从 [GitHub 预发布页](https://github.com/huangjingquan20/AudioLink/releases/tag/v0.1.2) 下载并核对 SHA256SUMS。
 
 | 文件 | 用途 |
 |---|---|
