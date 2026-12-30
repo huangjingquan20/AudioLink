@@ -41,7 +41,7 @@ func (a *app) handle(c command) error {
 		}
 		a.history("已保存设置")
 	case "pause":
-		if a.v.Running {
+		if a.v.Running && !a.v.Stopping {
 			a.v.Paused = !a.v.Paused
 			if a.v.Paused && a.stopCapture != nil {
 				a.stopCapture()
@@ -49,6 +49,7 @@ func (a *app) handle(c command) error {
 		}
 	case "stop":
 		if a.cancel != nil {
+			a.v.Stopping = true
 			a.cancel()
 		}
 		a.clearCode()
@@ -60,12 +61,15 @@ func (a *app) handle(c command) error {
 			}
 		}
 	case "revoke":
+		if a.v.Running {
+			return errors.New("请先停止发送")
+		}
 		if err := a.client.Revoke(); err != nil {
 			return err
 		}
 		a.v.Paired = ""
 		a.clearCode()
-		a.history("已解除授权并更新本机身份")
+		a.history("已取消配对")
 	}
 	return nil
 }

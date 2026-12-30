@@ -24,12 +24,18 @@ class Link(
     private var receiver: Receiver? = null
     private var nonce = ""
     private var connected = false
+    private val statsPoll = Runnable { poll() }
 
     private fun reset() {
         generation++
         main.removeCallbacksAndMessages(null)
         socket?.cancel()
         socket = null
+        resetPeer()
+    }
+
+    private fun resetPeer() {
+        main.removeCallbacks(statsPoll)
         receiver?.close()
         receiver = null
         connected = false
@@ -122,7 +128,13 @@ class Link(
                         negotiate(ws, offer.getString("challenge"), offer.getString("sdp"))
                     }
                     "error" -> if (!connected) fail("信令拒绝，请检查房间或设备占用")
-                    "left" -> if (!connected) fail("电脑已离线")
+                    "left" -> {
+                        // Keep the room open for a fresh ready/hello exchange
+                        // when Windows starts another sending session.
+                        resetPeer()
+                        attempt = 0
+                        player.status("等待电脑上线")
+                    }
                 }
             }
 
@@ -146,19 +158,22 @@ class Link(
 
     private fun negotiate(ws: WebSocket, challenge: String, sdp: String) {
         player.status("正在收集 UDP 候选地址")
-        receiver = Receiver(factory, pair.stun, player.paused, { answer ->
+        val next = Receiver(factory, pair.stun, player.paused, { answer ->
             val payload = JSONObject().put("challenge", challenge).put("sdp", answer)
             check(ws.send(identity.sign(pair.room, "answer", payload)))
             player.status("正在进行 ICE 连接检查")
         }, ::connection, ::fail)
-        receiver!!.negotiate(sdp)
-        main.postDelayed({ if (!connected) fail("ICE 超时，请检查 NAT、UDP 和直连规则") }, 30000)
+        receiver = next
+        next.negotiate(sdp)
+        main.postDelayed({
+            if (receiver === next && !connected) fail("ICE 超时，请检查 NAT、UDP 和直连规则")
+        }, 30000)
         poll()
     }
 
     private fun poll() {
         receiver?.poll(player::metrics)
-        main.postDelayed(::poll, 2000)
+        main.postDelayed(statsPoll, 2000)
     }
 
     private fun connection(state: PeerConnectionState) {
@@ -171,7 +186,10 @@ class Link(
             PeerConnectionState.DISCONNECTED -> {
                 connected = false
                 player.status("连接中断，等待恢复")
-                main.postDelayed({ if (!connected) fail("P2P 连接中断") }, 6000)
+                val disconnected = receiver
+                main.postDelayed({
+                    if (receiver === disconnected && !connected) fail("P2P 连接中断")
+                }, 6000)
             }
             PeerConnectionState.FAILED, PeerConnectionState.CLOSED ->
                 fail("ICE 失败，请检查 UDP、NAT 和直连规则")

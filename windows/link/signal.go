@@ -180,6 +180,8 @@ func (c *Client) session(ctx context.Context, cfg Config, st *Status, id identit
 		return errors.New("WSS 连接失败，请检查地址、证书及网络")
 	}
 	defer w.CloseNow()
+	stopClose := context.AfterFunc(ctx, func() { _ = w.CloseNow() })
+	defer stopClose()
 	w.SetReadLimit(65536)
 	waiting, stop := context.WithCancel(ctx)
 	defer stop()

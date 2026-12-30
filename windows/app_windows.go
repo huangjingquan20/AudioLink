@@ -47,7 +47,7 @@ func (t *totals) add(now time.Time, n uint64) {
 type view struct {
 	link.Status
 	totals
-	Running, Paused                bool
+	Running, Paused, Stopping      bool
 	Paired, QR, Code, Audio, Error string
 	Prompt, Question, Value        string
 	Upload, Download, Encoded      float64
@@ -340,8 +340,10 @@ func (a *app) start(pair bool) error {
 		a.Lock()
 		defer a.Unlock()
 		a.v.Paired = paired
+		a.cancel = nil
 		a.v.Running = false
 		a.v.Paused = false
+		a.v.Stopping = false
 		a.v.Status = link.Status{}
 		a.v.Upload = 0
 		a.v.Download = 0

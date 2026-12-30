@@ -33,7 +33,7 @@ input[type=checkbox]{accent-color:var(--blue);vertical-align:middle}label{cursor
 <strong>AudioLink</strong><span class="grow"></span><button class="link" id="guide">直连指南</button><button class="link" id="quit">退出程序</button>
 </header>
 <main>
-<div class="bar"><span id="mode">待机</span><span id="peer" class="muted"></span><span class="grow"></span><small id="clock"></small></div>
+<div class="bar"><span id="mode">待机</span><span id="peer" class="muted"></span><button id="revoke" class="link danger" hidden>取消配对</button><span class="grow"></span><small id="clock"></small></div>
 <h1 id="state">正在读取本机设置</h1>
 <div class="bar"><span class="muted" id="audio"></span><span class="grow"></span><span id="route">系统代理路径未经验证</span></div>
 <div class="stats"><div><small>编码速率 · kbps</small><b id="enc">—</b></div><div><small>ICE 上传 · KB/s</small><b id="tx">—</b></div><div><small>往返延迟 · ms</small><b id="rtt">—</b></div><div><small>丢包率 · %</small><b id="loss">—</b></div></div>
@@ -61,7 +61,7 @@ input[type=checkbox]{accent-color:var(--blue);vertical-align:middle}label{cursor
 <label>STUN 服务<input id="STUN" placeholder="stun:host:3478" maxlength="512" spellcheck="false"></label>
 </div>
 <div class="bar"><label><input id="Startup" type="checkbox">登录 Windows 时启动</label><label><input id="Auto" type="checkbox">启动后连接已配对手机并发送</label></div><br>
-<div class="bar"><button id="save">保存设置</button><button id="pair" class="primary">生成配对码</button><span class="grow"></span><button id="revoke" class="danger">解除授权</button></div>
+<div class="bar"><button id="save">保存设置</button><button id="pair" class="primary">生成配对码</button></div>
 </fieldset>
 </details>
 <details id="diagnostics"><summary>网络诊断与流量</summary>
@@ -72,6 +72,7 @@ input[type=checkbox]{accent-color:var(--blue);vertical-align:middle}label{cursor
 </details>
 <small>关闭窗口后常驻系统托盘，点击托盘图标可重新打开。完全退出请用右上角按钮。</small>
 <dialog id="dialog"><h2>确认授权</h2><p id="question"></p><p id="value"></p><button id="copyValue" class="link">复制</button><br><br><div class="bar"><button id="no">取消</button><span class="grow"></span><button id="yes" class="primary">确认</button></div></dialog>
+<dialog id="unpair"><form method="dialog"><h2>取消配对？</h2><p>再次连接这台手机时，需要重新扫码配对。</p><br><div class="bar"><button autofocus value="keep">保留配对</button><span class="grow"></span><button class="danger" value="revoke">确认取消配对</button></div></form></dialog>
 <script nonce="__TOKEN__">
 'use strict';
 const $=id=>document.getElementById(id);
@@ -91,21 +92,23 @@ function copy(button,s){
 }
 const mb=n=>(n/1e6).toFixed(2)+' MB';
 function render(v){
+ const wasPaired=!!current.Paired;
  current=v;
- const run=v.Running,active=v.Seconds>0;
- if(first){$('prefs').open=!v.Paired;first=false}
- set('mode',v.Paused?'暂停':active?'P2P · DTLS-SRTP':run?'连接中':'待机');
+ const run=v.Running,active=v.Seconds>0&&!v.Stopping;
+ if(first||wasPaired&&!v.Paired){$('prefs').open=!v.Paired;first=false}
+ set('mode',v.Stopping?'停止中':v.Paused?'暂停':active?'P2P · DTLS-SRTP':run?'连接中':'待机');
  set('peer',v.Paired||'未配对');
  set('clock',active?Math.floor(v.Seconds/3600)+'h '+Math.floor(v.Seconds%3600/60)+'m '+v.Seconds%60+'s':'');
- set('state',v.Paused?'已暂停音频发送':v.State||(v.Paired?'已停止发送':'连接你的 Android 手机'));
+ set('state',v.Stopping?'正在结束发送会话':v.Paused?'已暂停音频发送':v.State||(v.Paired?'已停止发送':'连接你的 Android 手机'));
  set('audio',v.Audio||'Opus · 48 kHz · 20 ms');
  set('signal','信令  '+(v.Signal||'未连接'));
  set('enc',active?v.Encoded.toFixed(1):'—');set('tx',active?(v.Upload/1000).toFixed(1):'—');
  set('rtt',active&&v.RTT>0?v.RTT.toFixed(1):'—');set('loss',active&&v.HasRTCP?v.Loss.toFixed(1):'—');
  $('level').style.width=Math.min(100,v.Encoded*1e5/+$('Bitrate').value)+'%';
  $('source').disabled=$('settings').disabled=$('devices').disabled=run;
- $('start').disabled=run||!v.Paired;$('pause').disabled=$('stop').disabled=!run;
- set('pause',v.Paused?'继续':'暂停');$('pair').disabled=!!v.Paired;$('revoke').disabled=!v.Paired;
+ $('start').disabled=run||!v.Paired;$('pause').disabled=$('stop').disabled=!run||v.Stopping;
+ set('pause',v.Paused?'继续':'暂停');$('pair').disabled=!!v.Paired;
+ $('revoke').hidden=!v.Paired;$('revoke').disabled=run;
  set('error',v.Error);if(lastLog!==v.History?.[0]){lastLog=v.History?.[0];set('save',lastLog?.includes('已保存设置')?'已保存':'保存设置')}
  if(v.QR&&$('qr').src!==v.QR){$('qr').src=v.QR;scrollTo(0,0)}
  if(!v.QR)$('qr').removeAttribute('src');
@@ -131,7 +134,8 @@ window.dispatch__TOKEN__=(type,v)=>{
 };
 $('Device').onchange=()=>device=$('Device').value;
 for(const k of ['start','stop','pause','devices','pair','save','quit'])$(k).onclick=()=>{command(k);if(k!=='devices')scrollTo(0,0)};
-$('revoke').onclick=()=>{if(confirm('解除手机授权并重新生成本机身份？'))command('revoke')};
+$('revoke').onclick=()=>{$('unpair').returnValue='';$('unpair').showModal()};
+$('unpair').onclose=()=>{if($('unpair').returnValue==='revoke')command('revoke')};
 $('guide').onclick=()=>{$('diagnostics').open=true;$('help').scrollIntoView()};
 $('copyIP').onclick=()=>copy($('copyIP'),current.IP);
 $('manual').onclick=()=>copy($('manual'),current.Code);
