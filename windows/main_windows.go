@@ -137,6 +137,15 @@ func main() {
 		case win.WM_DESTROY:
 			win.PostQuitMessage(0)
 			return 0
+		case win.WM_SHOWWINDOW:
+			if ready {
+				if wp != 0 {
+					web.Resize()
+					_ = web.Show()
+				} else {
+					_ = web.Hide()
+				}
+			}
 		case win.WM_SIZE:
 			if ready {
 				if wp == 1 /* SIZE_MINIMIZED */ && tray {
@@ -164,6 +173,8 @@ func main() {
 			win.ShowWindow(hwnd, win.SW_RESTORE)
 			win.SetForegroundWindow(hwnd)
 			if ready {
+				web.Resize()
+				_ = web.Show()
 				web.Focus()
 			}
 			return 0
@@ -206,6 +217,13 @@ func main() {
 		return
 	}
 	a.show = func() { win.PostMessage(hwnd, restoreEvent, 0, 0) }
+	// WebView2 inherits initial visibility from its host. A hidden controller
+	// can still execute JavaScript and exchange messages without ever painting.
+	startHidden := len(os.Args) > 1 && os.Args[1] == "--tray"
+	if !startHidden {
+		win.ShowWindow(hwnd, win.SW_SHOW)
+		win.UpdateWindow(hwnd)
+	}
 	if !web.Embed(uintptr(hwnd)) {
 		alert("请安装 Microsoft Edge WebView2 运行时")
 		return
@@ -264,8 +282,11 @@ func main() {
 	defer win.Shell_NotifyIcon(win.NIM_DELETE, &trayData)
 	web.Resize()
 	web.NavigateToString(strings.ReplaceAll(page, "__TOKEN__", token))
-	if !tray || len(os.Args) < 2 || os.Args[1] != "--tray" {
+	if !tray || !startHidden {
 		win.ShowWindow(hwnd, win.SW_SHOW)
+		_ = web.Show()
+	} else {
+		_ = web.Hide()
 	}
 	if a.cfg.Auto && a.v.Paired != "" {
 		a.Lock()

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lxn/win"
 )
 
 func TestTraffic(t *testing.T) {
@@ -56,7 +58,36 @@ func TestWebView(t *testing.T) {
 		if os.Getenv("APPDATA") != os.Getenv("LOCALAPPDATA") {
 			t.Fatal("requires isolated test profile")
 		}
-		os.Args = []string{"AudioLink", "--tray"}
+		os.Args = []string{"AudioLink"}
+		// A working message bridge alone does not mean the WebView is visible.
+		// Require an actual visible child both at startup and after tray restore.
+		go func() {
+			visible := func(h win.HWND) bool {
+				for child := win.GetWindow(h, win.GW_CHILD); child != 0; child = win.GetWindow(child, win.GW_HWNDNEXT) {
+					if win.IsWindowVisible(child) {
+						return true
+					}
+				}
+				return false
+			}
+			for {
+				time.Sleep(100 * time.Millisecond)
+				h := win.FindWindow(wide("AudioLink.Desktop.Main"), nil)
+				if h == 0 || !visible(h) {
+					continue
+				}
+				if _, err := os.Stat(filepath.Join(os.Getenv("APPDATA"), "AudioLink", "settings.json")); err != nil {
+					continue
+				}
+				win.ShowWindow(h, win.SW_HIDE)
+				win.PostMessage(h, restoreEvent, 0, 0)
+				for !visible(h) {
+					time.Sleep(100 * time.Millisecond)
+				}
+				win.PostMessage(h, exitEvent, 0, 0)
+				return
+			}
+		}()
 		page = strings.Replace(page, "command('init');", `
  let ran=false;
  const old=render;
@@ -66,7 +97,7 @@ func TestWebView(t *testing.T) {
  ran=true;
  $('Bitrate').value=128000;
  command('save');
- } else if(ran&&$('history').textContent.includes('已保存设置')){command('quit')}
+ }
  };
  command('init');`, 1)
 		main()
