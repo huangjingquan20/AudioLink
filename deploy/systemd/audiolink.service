@@ -1,0 +1,37 @@
+# Installed by AudioLink
+[Unit]
+Description=AudioLink WSS signaling and STUN Binding
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=exec
+DynamicUser=yes
+LoadCredential=cert.pem:/etc/audiolink/cert.pem
+LoadCredential=key.pem:/etc/audiolink/key.pem
+ExecStart=/usr/local/lib/audiolink/audiolink-server -cert %d/cert.pem -key %d/key.pem
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+UMask=0077
+MemoryMax=96M
+TasksMax=64
+LimitNOFILE=512
+Environment=GOMEMLIMIT=48MiB
+
+[Install]
+WantedBy=multi-user.target
