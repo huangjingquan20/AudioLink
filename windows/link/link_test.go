@@ -38,6 +38,21 @@ func TestIdentity(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "配对码") {
 		t.Fatal(err)
 	}
+	bound := next.id
+	bound.Phone, bound.Name, bound.IP = "phone-key", "phone", "203.0.113.9"
+	if err = next.save(bound); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = next.ReplacePairing("invalid", "stun:example.org:3478"); err == nil || next.Paired() != "phone" {
+		t.Fatal("invalid settings must preserve pairing", err)
+	}
+	if _, err = next.ReplacePairing("wss://example.org/ws", "stun:example.org:3478"); err != nil {
+		t.Fatal(err)
+	}
+	replaced, err := open(path)
+	if err != nil || replaced.id.Room == bound.Room || replaced.id.Phone != "" || replaced.id.IP != "" || replaced.Paired() != "" {
+		t.Fatal("replacement must persist a new room without the old phone", err)
+	}
 	if err = next.Revoke(); err != nil || public(next.key) == public(c.key) || next.id.Room != "" {
 		t.Fatal("revocation", err)
 	}

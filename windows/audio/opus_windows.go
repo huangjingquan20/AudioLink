@@ -70,8 +70,11 @@ func (e *encoder) control(k, v int) error {
 	return nil
 }
 func (e *encoder) close() { e.destroy.Call(e.handle); e.dll.Release() }
-func (e *encoder) packet(pcm *[frame * 2]int16) ([]byte, error) {
-	n, _, _ := e.encode.Call(e.handle, uintptr(unsafe.Pointer(pcm)), frame, uintptr(unsafe.Pointer(&e.out)), uintptr(len(e.out)))
+func (e *encoder) packet(pcm []int16) ([]byte, error) {
+	if len(pcm) != frame && len(pcm) != 2*frame {
+		return nil, fmt.Errorf("Opus 仅支持 10 或 20 ms 双声道输入")
+	}
+	n, _, _ := e.encode.Call(e.handle, uintptr(unsafe.Pointer(&pcm[0])), uintptr(len(pcm)/2), uintptr(unsafe.Pointer(&e.out)), uintptr(len(e.out)))
 	if int32(n) < 0 {
 		return nil, fmt.Errorf("Opus 编码失败 %d", int32(n))
 	}

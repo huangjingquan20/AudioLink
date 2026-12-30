@@ -29,12 +29,20 @@ class Receiver(
     private val main = Handler(Looper.getMainLooper())
     private var closed = false
     private var sent = false
+    private var allowPartial = false
+    private val gatheringDeadline = Runnable {
+        dispatch {
+            allowPartial = true
+            maybeSend()
+        }
+    }
     private val peer: PeerConnection
     init {
         val config = PeerConnection.RTCConfiguration(listOf(PeerConnection.IceServer.builder(stun).createIceServer())).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             tcpCandidatePolicy = PeerConnection.TcpCandidatePolicy.DISABLED
             maxIPv6Networks = 0
+            audioJitterBufferFastAccelerate = true
         }
         peer = requireNotNull(factory.createPeerConnection(config, this))
         peer.setAudioRecording(false)
@@ -52,7 +60,10 @@ class Receiver(
         peer.setRemoteDescription(Sdp {
             peer.createAnswer(Sdp { result ->
                 val desc = SessionDescription(SessionDescription.Type.ANSWER, stereo(result!!.description))
-                peer.setLocalDescription(Sdp { maybeSend() }, desc)
+                peer.setLocalDescription(Sdp {
+                    maybeSend()
+                    if (!sent) main.postDelayed(gatheringDeadline, 2000)
+                }, desc)
             }, MediaConstraints())
         }, SessionDescription(SessionDescription.Type.OFFER, sdp))
     }
@@ -65,9 +76,14 @@ class Receiver(
     }
 
     private fun maybeSend() {
-        if (sent || peer.iceGatheringState() != PeerConnection.IceGatheringState.COMPLETE) return
+        if (sent) return
+        // A tethering interface can keep gathering open until ICE fails.
+        val complete = peer.iceGatheringState() == PeerConnection.IceGatheringState.COMPLETE
+        if (!complete && !allowPartial) return
         val local = peer.localDescription?.description ?: return
+        if (!complete && local.lineSequence().none { it.startsWith("a=candidate:") && it.contains(" typ srflx") }) return
         require(!local.contains(" typ relay", true))
+        main.removeCallbacks(gatheringDeadline)
         sent = true
         answer(local)
     }
@@ -86,6 +102,7 @@ class Receiver(
     fun play(on: Boolean) = peer.setAudioPlayout(on)
     fun close() {
         closed = true
+        main.removeCallbacks(gatheringDeadline)
         peer.dispose()
     }
 
@@ -94,7 +111,7 @@ class Receiver(
     override fun onIceConnectionChange(value: PeerConnection.IceConnectionState) {}
     override fun onIceConnectionReceivingChange(value: Boolean) {}
     override fun onSignalingChange(value: PeerConnection.SignalingState) {}
-    override fun onIceCandidate(candidate: IceCandidate) {}
+    override fun onIceCandidate(candidate: IceCandidate) = dispatch { if (allowPartial) maybeSend() }
     override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) {}
     override fun onAddStream(stream: MediaStream) {}
     override fun onRemoveStream(stream: MediaStream) {}

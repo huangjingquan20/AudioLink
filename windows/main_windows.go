@@ -48,11 +48,20 @@ func (a *app) handle(c command) error {
 			}
 		}
 	case "stop":
+		a.nextPair = nil
 		if a.cancel != nil {
 			a.v.Stopping = true
 			a.cancel()
 		}
 		a.clearCode()
+	case "replacePair":
+		if a.cancel != nil {
+			a.nextPair = &c.Config
+			a.v.Stopping = true
+			a.cancel()
+			return nil
+		}
+		return a.replacePair(c.Config)
 	case "yes", "no":
 		if a.answer != nil && c.Prompt == a.v.Prompt {
 			select {
@@ -128,14 +137,13 @@ func main() {
 	lastSave := time.Now()
 	wndProc := func(hwnd win.HWND, msg uint32, wp, lp uintptr) uintptr {
 		switch msg {
-		case win.WM_CLOSE:
-			if tray {
-				win.ShowWindow(hwnd, win.SW_HIDE)
-			} else {
-				win.DestroyWindow(hwnd)
+		case win.WM_CLOSE, exitEvent:
+			a.Lock()
+			a.nextPair = nil
+			if a.cancel != nil {
+				a.cancel()
 			}
-			return 0
-		case exitEvent:
+			a.Unlock()
 			win.DestroyWindow(hwnd)
 			return 0
 		case win.WM_DESTROY:
@@ -306,9 +314,19 @@ func main() {
 		win.DispatchMessage(&msg)
 	}
 	a.Lock()
+	a.nextPair = nil
 	if a.cancel != nil {
 		a.cancel()
 	}
+	done := a.sessionDone
+	a.Unlock()
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
+	}
+	a.Lock()
 	a.persist()
 	a.Unlock()
 	runtime.KeepAlive(web)

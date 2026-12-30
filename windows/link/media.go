@@ -108,7 +108,7 @@ func connect(ctx context.Context, w *websocket.Conn, cfg Config, st *Status, id 
 	if err = checkAnswer(answer.SDP, cfg.Bitrate); err != nil {
 		return err
 	}
-	shared := routes.configure(pc.LocalDescription().SDP, answer.SDP, wifiGateways())
+	shared := routes.configure(pc.LocalDescription().SDP, answer.SDP, tetherGateways())
 	if pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer.SDP}) != nil {
 		return errors.New("SDP 协商失败")
 	}
@@ -221,7 +221,7 @@ func pump(parent context.Context, w *websocket.Conn, cfg Config, st *Status, rou
 			if done == nil {
 				st.State = "发送中 · 底层路径未经验证"
 				if pair.Remote.Address != routes.public {
-					st.State = "发送中 · Wi-Fi 热点候选"
+					st.State = "发送中 · 手机共享网络 · 本地 UDP"
 				}
 				st.Since = now
 				cfg.Status(*st)

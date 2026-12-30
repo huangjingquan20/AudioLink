@@ -151,6 +151,14 @@ func validate(addr, stun string) error {
 	return nil
 }
 func (c *Client) Pairing(addr, stun string) (string, error) {
+	return c.pairing(addr, stun, false)
+}
+
+func (c *Client) ReplacePairing(addr, stun string) (string, error) {
+	return c.pairing(addr, stun, true)
+}
+
+func (c *Client) pairing(addr, stun string, replace bool) (string, error) {
 	if err := validate(addr, stun); err != nil {
 		return "", err
 	}
@@ -159,10 +167,13 @@ func (c *Client) Pairing(addr, stun string) (string, error) {
 	if c.running {
 		return "", busy
 	}
-	if c.id.Phone != "" {
+	if c.id.Phone != "" && !replace {
 		return "", errors.New("请先解除已绑定手机")
 	}
 	id := c.id
+	if replace {
+		id = identity{Private: id.Private}
+	}
 	id.Room = randomID()
 	id.Expires = time.Now().Add(5 * time.Minute).Unix()
 	if err := c.save(id); err != nil {

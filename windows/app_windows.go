@@ -24,6 +24,7 @@ type settings struct {
 	URL, STUN, Device       string
 	Bitrate                 int
 	FEC, DTX, Auto, Startup bool
+	ShortFrames             bool
 }
 type totals struct {
 	Date, Month    string
@@ -61,6 +62,8 @@ type app struct {
 	cfg                     settings
 	v                       view
 	cancel, stopCapture     context.CancelFunc
+	sessionDone             chan struct{}
+	nextPair                *settings
 	answer                  chan bool
 	expires, last, measured time.Time
 	encoded                 atomic.Uint64
@@ -77,7 +80,7 @@ func openApp(path string) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &app{client: c, path: path, dll: filepath.Join(filepath.Dir(exe), "libopus.dll"), cfg: settings{Bitrate: 96000, DTX: true}}
+	a := &app{client: c, path: path, dll: filepath.Join(filepath.Dir(exe), "libopus.dll"), cfg: settings{Bitrate: 48000, DTX: true}}
 	a.v.Paired = c.Paired()
 	for file, p := range map[string]any{"settings.json": &a.cfg, "traffic.json": &a.v.totals} {
 		b, err := os.ReadFile(filepath.Join(path, file))
@@ -258,7 +261,7 @@ func (a *app) stream(ctx context.Context, send func([]byte, time.Duration) error
 		capture, cancel := context.WithCancel(ctx)
 		a.stopCapture = cancel
 		a.Unlock()
-		c := audio.Config{DLL: a.dll, Device: cfg.Device, Bitrate: cfg.Bitrate, FEC: cfg.FEC, DTX: cfg.DTX,
+		c := audio.Config{DLL: a.dll, Device: cfg.Device, Bitrate: cfg.Bitrate, FEC: cfg.FEC, DTX: cfg.DTX, ShortFrames: cfg.ShortFrames,
 			Report: func(s string) {
 				a.Lock()
 				defer a.Unlock()
@@ -298,12 +301,27 @@ func (a *app) stream(ctx context.Context, send func([]byte, time.Duration) error
 
 func (a *app) clearCode() { a.v.QR = ""; a.v.Code = "" }
 func (a *app) start(pair bool) error {
+	return a.startSession(pair, false)
+}
+
+func (a *app) replacePair(c settings) error {
+	if err := a.configure(c); err != nil {
+		return err
+	}
+	return a.startSession(true, true)
+}
+
+func (a *app) startSession(pair, replace bool) error {
 	if a.v.Running {
 		return errors.New("请先停止当前会话")
 	}
 	s := a.cfg
 	if pair {
-		code, err := a.client.Pairing(s.URL, s.STUN)
+		makeCode := a.client.Pairing
+		if replace {
+			makeCode = a.client.ReplacePairing
+		}
+		code, err := makeCode(s.URL, s.STUN)
 		if err != nil {
 			return err
 		}
@@ -312,6 +330,9 @@ func (a *app) start(pair bool) error {
 			return err
 		}
 		a.v.Code = code
+		if replace {
+			a.v.Paired = ""
+		}
 		a.v.QR = "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
 		a.expires = time.Now().Add(5 * time.Minute)
 	} else if a.v.Paired == "" {
@@ -322,7 +343,10 @@ func (a *app) start(pair bool) error {
 	a.v.Running = true
 	a.v.Paused = false
 	a.v.Error = ""
+	done := make(chan struct{})
+	a.sessionDone = done
 	go func() {
+		defer close(done)
 		defer cancel()
 		err := a.client.Run(ctx, link.Config{
 			URL: s.URL, STUN: s.STUN, Bitrate: s.Bitrate, FEC: s.FEC, Status: a.status, Stream: a.stream,
@@ -352,6 +376,12 @@ func (a *app) start(pair bool) error {
 			a.v.Error = err.Error()
 		}
 		a.history("会话已停止")
+		if next := a.nextPair; next != nil {
+			a.nextPair = nil
+			if err := a.replacePair(*next); err != nil {
+				a.v.Error = err.Error()
+			}
+		}
 	}()
 	return nil
 }

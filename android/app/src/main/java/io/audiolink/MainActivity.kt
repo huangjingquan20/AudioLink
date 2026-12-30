@@ -114,13 +114,12 @@ class MainActivity : Activity() {
                 setOnCheckedChangeListener { _, enabled -> prefs.edit().putBoolean(option, enabled).apply() }
             })
         }
-        setting("guard", "耳机断开时自动暂停")
         setting("auto", "打开应用时自动连接已配对电脑")
         val forget = button(row(), "取消配对") {
             AlertDialog.Builder(this).setMessage("删除本机绑定及身份密钥？电脑端也需要撤销授权。")
                 .setNegativeButton("取消", null).setPositiveButton("删除") { _, _ -> command(Player.FORGET) }.show()
         }
-        label("仅使用 UDP 直连，无 TURN。请在电脑核实 DIRECT 规则。流量按音频载荷估算，暂停时仍接收数据。", 13)
+        label("仅使用 UDP 直连，无 TURN。请在电脑核实 DIRECT 规则。统计仅含压缩音频，含本地传输。手机暂停时仍收流，断开可省流。蓝牙另有播放延迟。", 13)
 
         update = object : Runnable {
             override fun run() {

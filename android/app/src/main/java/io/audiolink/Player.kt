@@ -32,6 +32,7 @@ class Player : Service() {
     private val network by lazy { getSystemService(ConnectivityManager::class.java) }
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
     private val main = Handler(Looper.getMainLooper())
+    // Media output follows Android routing when a headset disconnects.
     private val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
     private val session by lazy { MediaSession(this, "AudioLink") }
@@ -42,6 +43,8 @@ class Player : Service() {
     private var resume = false
     val paused get() = muted
     private var previousBytes = 0L
+    private var previousDelay = 0.0
+    private var previousSamples = 0L
     private var previousTime = 0L
     private var state = "正在启动"
     private var monitored: Network? = null
@@ -56,20 +59,6 @@ class Player : Service() {
             }
         }, main).build()
 
-    private val noisy = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            if (prefs.getBoolean("guard", true)) change(false)
-        }
-    }
-    private val devices = object : AudioDeviceCallback() {
-        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
-            if (running && prefs.getBoolean("guard", true) && removedDevices.any {
-                it.isSink && it.type in setOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-                    AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-                    AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET)
-            }) change(false)
-        }
-    }
     private val connectivity = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             if (monitored != network && running) {
@@ -103,10 +92,6 @@ class Player : Service() {
         session.isActive = true
         manager.createNotificationChannel(NotificationChannel("link", "音频接收", NotificationManager.IMPORTANCE_LOW))
         startForeground(1, notification())
-        val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(noisy, filter, RECEIVER_NOT_EXPORTED)
-        else registerReceiver(noisy, filter)
-        audio.registerAudioDeviceCallback(devices, main)
         monitored = network.activeNetwork
         network.registerDefaultNetworkCallback(connectivity, main)
     }
@@ -155,7 +140,7 @@ class Player : Service() {
                     PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(this)
                         .setEnableInternalTracer(false).createInitializationOptions())
                     adm = JavaAudioDeviceModule.builder(this).setAudioAttributes(attrs)
-                        .setUseStereoOutput(true).setEnableVolumeLogger(false).createAudioDeviceModule()
+                        .setUseStereoOutput(true).setUseLowLatency(true).setEnableVolumeLogger(false).createAudioDeviceModule()
                     // ConnectivityManager can omit the tethering interface. Let native ICE
                     // enumerate local interfaces, including the phone hotspot.
                     val options = PeerConnectionFactory.Options().apply { disableNetworkMonitor = true }
@@ -194,6 +179,8 @@ class Player : Service() {
     fun resetMetrics() {
         stats = ""
         previousBytes = 0
+        previousDelay = 0.0
+        previousSamples = 0
         previousTime = 0
     }
 
@@ -213,7 +200,16 @@ class Player : Service() {
         val all = value("packetsReceived") + lost
         val loss = if (all > 0) "%.2f%%".format(100.0 * lost / all) else "—"
         val delay = rtt?.let { "${(it * 1000).toInt()} ms" } ?: "—"
-        stats = "Opus   $bitrate\n往返延迟   $delay     丢包   $loss\n" + "本次 %.2f MB     今日 %.2f MB".format(total / 1e6, (dayBytes + delta) / 1e6)
+        val seconds = (data["jitterBufferDelay"] as? Number)?.toDouble()
+        val samples = value("jitterBufferEmittedCount")
+        val buffer = if (seconds != null && samples > previousSamples && seconds >= previousDelay) {
+            "%.1f ms".format((seconds - previousDelay) * 1000 / (samples - previousSamples))
+        } else "—"
+        if (seconds != null) {
+            previousSamples = samples
+            previousDelay = seconds
+        }
+        stats = "Opus   $bitrate     抖动缓冲   $buffer\n网络往返   $delay     丢包   $loss\n" + "音频本次 %.2f MB     今日 %.2f MB".format(total / 1e6, (dayBytes + delta) / 1e6)
     }
 
     override fun onDestroy() {
@@ -221,8 +217,6 @@ class Player : Service() {
         muted = false
         resume = false
         network.unregisterNetworkCallback(connectivity)
-        audio.unregisterAudioDeviceCallback(devices)
-        unregisterReceiver(noisy)
         link?.stop()
         factory?.dispose()
         adm?.release()

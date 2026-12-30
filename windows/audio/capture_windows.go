@@ -20,6 +20,7 @@ type Config struct {
 	DLL, Device string
 	Bitrate     int
 	FEC, DTX    bool
+	ShortFrames bool
 	// Target lowers the bitrate during sustained packet loss.
 	Target func() int
 	Report func(string)
@@ -171,12 +172,17 @@ func (c Config) capture(ctx context.Context, e *wca.IMMDeviceEnumerator, enc *en
 		return err
 	}
 	defer client.Stop()
-	c.Report("已采集 · WASAPI 48 kHz 双声道")
+	samples := frame
+	if c.ShortFrames {
+		samples /= 2
+	}
+	duration := time.Second * time.Duration(samples) / 48000
+	c.Report(fmt.Sprintf("已采集 · WASAPI 48 kHz 双声道 · %d ms", duration.Milliseconds()))
 	poll := time.NewTicker(5 * time.Millisecond)
 	check := time.NewTicker(time.Second)
 	defer poll.Stop()
 	defer check.Stop()
-	var buf [frame * 2]int16
+	buf := make([]int16, samples*2)
 	var pending int
 	var packet []int16
 	for {
@@ -242,7 +248,7 @@ func (c Config) capture(ctx context.Context, e *wca.IMMDeviceEnumerator, enc *en
 						continue
 					}
 					pending = 0
-					b, err := enc.packet(&buf)
+					b, err := enc.packet(buf)
 					if err != nil {
 						return err
 					}
@@ -252,7 +258,7 @@ func (c Config) capture(ctx context.Context, e *wca.IMMDeviceEnumerator, enc *en
 					if c.DTX && len(b) <= 2 {
 						b = nil
 					}
-					if err = send(b, 20*time.Millisecond); err != nil {
+					if err = send(b, duration); err != nil {
 						return sendError{err}
 					}
 					if c.Meter != nil {

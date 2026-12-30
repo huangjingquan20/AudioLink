@@ -10,8 +10,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Only consider a private, on-link IPv4 gateway of an active Wi-Fi adapter.
-func wifiGateways() []string {
+// Only consider a private, on-link IPv4 gateway of an active Wi-Fi or RNDIS adapter.
+func tetherGateways() []string {
 	size := uint32(15000)
 	for size <= 1<<20 {
 		buf := make([]byte, size)
@@ -25,7 +25,11 @@ func wifiGateways() []string {
 		}
 		var result []string
 		for a := first; a != nil; a = a.Next {
-			if a.IfType != windows.IF_TYPE_IEEE80211 || a.OperStatus != windows.IfOperStatusUp {
+			if a.OperStatus != windows.IfOperStatusUp {
+				continue
+			}
+			description := strings.ToLower(windows.UTF16PtrToString(a.Description))
+			if a.IfType != windows.IF_TYPE_IEEE80211 && !strings.Contains(description, "remote ndis") && !strings.Contains(description, "rndis") {
 				continue
 			}
 			for g := a.FirstGatewayAddress; g != nil; g = g.Next {

@@ -37,13 +37,13 @@ func TestEncode(t *testing.T) {
 		pcm[2*i] = int16(16000 * math.Sin(2*math.Pi*440*float64(i)/48000))
 		pcm[2*i+1] = -pcm[2*i]
 	}
-	b, err := e.packet(&pcm)
+	b, err := e.packet(pcm[:])
 	if err != nil || len(b) < 10 {
 		t.Fatalf("len=%d %v", len(b), err)
 	}
 	t.Logf("tone %d bytes", len(b))
 	for i := 0; i < 200; i++ {
-		b, err = e.packet(&[frame * 2]int16{})
+		b, err = e.packet(make([]int16, frame*2))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -85,18 +85,24 @@ func TestLocalLoopback(t *testing.T) {
 	}
 	t.Logf("%d render endpoints", len(ds))
 	enc := encoderForTest(t)
-	for _, id := range []string{"", ds[0].ID} {
+	for i, id := range []string{"", ds[0].ID} {
 		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 		count := 0
 		played := make(chan bool, 1)
-		c := Config{Device: id, Report: func(s string) {
+		c := Config{Device: id, ShortFrames: i == 0, Report: func(s string) {
 			t.Log(s)
 			if id == "" {
 				go func() { played <- playSilence() }()
 			}
 		}}
 		err = withCOM(func(e *wca.IMMDeviceEnumerator) error {
-			return c.capture(ctx, e, enc, func(b []byte, d time.Duration) error { count++; return nil })
+			return c.capture(ctx, e, enc, func(b []byte, d time.Duration) error {
+				if d != []time.Duration{10 * time.Millisecond, 20 * time.Millisecond}[i] {
+					t.Errorf("unexpected frame duration %v", d)
+				}
+				count++
+				return nil
+			})
 		})
 		cancel()
 		if err != context.DeadlineExceeded {
@@ -106,5 +112,23 @@ func TestLocalLoopback(t *testing.T) {
 		if id == "" && (!<-played || count < 20) {
 			t.Fatal("no loopback data from test playback")
 		}
+	}
+}
+
+func TestOpusDuration(t *testing.T) {
+	e := encoderForTest(t)
+	getSamples := e.dll.MustFindProc("opus_packet_get_nb_samples")
+	for _, n := range []int{480, 960} {
+		b, err := e.packet(make([]int16, n*2))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _, _ := getSamples.Call(uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)), 48000)
+		if got != uintptr(n) {
+			t.Fatalf("encoded %d, want %d samples", got, n)
+		}
+	}
+	if _, err := e.packet(nil); err == nil {
+		t.Fatal("empty PCM accepted")
 	}
 }
